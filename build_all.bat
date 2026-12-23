@@ -17,6 +17,7 @@ echo ===== [1/2] Vitis HLS : csim + csynth + export IP =====
 call "%HLS_SETTINGS%"
 call vitis_hls -f hls\run_hls.tcl
 if errorlevel 1 ( echo [ERROR] HLS failed, see vitis_hls.log & goto :fail )
+if not exist "build\hls\skin_seg_prj\solution1\impl\ip\component.xml" ( echo [ERROR] HLS IP was not exported, see vitis_hls.log & goto :fail )
 
 echo ===== [2/2] Vivado : block design + bitstream =====
 call "%VIVADO_SETTINGS%"

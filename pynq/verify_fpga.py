@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-verify_fpga.py -- 板上硬體驗證：FPGA 輸出 vs OpenCV（ARM）逐像素比對
+verify_fpga.py -- 板上硬體驗證：FPGA 輸出 vs 整數公式標準答案逐像素比對
 
   python3 verify_fpga.py            # 合成影像，多種尺寸與參數
   python3 verify_fpga.py --camera   # 另外抓 10 張攝影機影像比對
@@ -13,19 +13,20 @@ import time
 
 import numpy as np
 
-from fpga_pre import SkinSegFPGA, arm_preprocess, DEFAULT_PARAMS, DEFAULT_BIT
+from fpga_pre import SkinSegFPGA, arm_preprocess, golden_preprocess, DEFAULT_PARAMS, DEFAULT_BIT
 from testimg import synthetic_hand
 
 
 def compare(fpga, frame, params, tag):
     hw = fpga.process(frame)
-    sw = arm_preprocess(frame, params)
-    diff = int(np.count_nonzero(hw != sw))
+    ref = golden_preprocess(frame, params)
+    diff = int(np.count_nonzero(hw != ref))
+    cv_diff = int(np.count_nonzero(hw != arm_preprocess(frame, params)))   # 僅供參考：OpenCV 版本的捨入差異
     vals = set(np.unique(hw).tolist())
     good = diff == 0 and vals <= {0, 255}
-    print('[%s] %-34s diff=%-6d skin=%-6d dma=%.2fms values=%s'
+    print('[%s] %-34s diff=%-4d skin=%-6d dma=%.2fms (OpenCV 差異 %d px, %.2f%%)'
           % ('PASS' if good else 'FAIL', tag, diff, int(np.count_nonzero(hw)),
-             fpga.last_timing['dma_ms'], sorted(vals)))
+             fpga.last_timing['dma_ms'], cv_diff, 100.0 * cv_diff / hw.size))
     return good
 
 
@@ -57,7 +58,7 @@ def main():
     # 連續 200 次傳輸穩定性（320x240）
     fpga.resize(320, 240)
     img = synthetic_hand(320, 240, 5, 0)
-    ref = arm_preprocess(img)
+    ref = golden_preprocess(img)
     t0 = time.perf_counter()
     bad = 0
     for i in range(200):

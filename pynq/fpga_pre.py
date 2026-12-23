@@ -41,13 +41,32 @@ _KERNEL3 = np.ones((3, 3), np.uint8)
 
 
 def arm_preprocess(frame, params=None):
-    """ARM Only 前處理：BGR->YCrCb->inRange->3x3 opening（與 PL 逐像素相同）"""
+    """ARM Only 前處理：BGR->YCrCb->inRange->3x3 opening（與 PL 相同演算法）。
+
+    注意：板上 OpenCV 3.4.3 的 Cr/Cb 捨入方式與新版不同（最多差 1），
+    因此遮罩邊緣會有少量像素與 PL 不同；驗證 PL 請用 golden_preprocess。"""
     p = dict(DEFAULT_PARAMS)
     if params:
         p.update(params)
     ycc = cv2.cvtColor(frame, cv2.COLOR_BGR2YCrCb)
     mask = cv2.inRange(ycc, (p['y_min'], p['cr_min'], p['cb_min']),
                        (p['y_max'], p['cr_max'], p['cb_max']))
+    if p['morph_en']:
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, _KERNEL3)
+    return mask
+
+
+def golden_preprocess(frame, params=None):
+    """與 HLS IP 相同的 14-bit 整數公式（NumPy），用來驗證 PL 輸出，速度慢，不用於即時"""
+    p = dict(DEFAULT_PARAMS)
+    if params:
+        p.update(params)
+    b, g, r = [frame[..., i].astype(np.int32) for i in range(3)]
+    y = (b * 1868 + g * 9617 + r * 4899 + 8192) >> 14
+    cr = np.clip(((r - y) * 11682 + (128 << 14) + 8192) >> 14, 0, 255)
+    cb = np.clip(((b - y) * 9241 + (128 << 14) + 8192) >> 14, 0, 255)
+    mask = ((y >= p['y_min']) & (y <= p['y_max']) & (cr >= p['cr_min']) & (cr <= p['cr_max']) &
+            (cb >= p['cb_min']) & (cb <= p['cb_max'])).astype(np.uint8) * 255
     if p['morph_en']:
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, _KERNEL3)
     return mask
