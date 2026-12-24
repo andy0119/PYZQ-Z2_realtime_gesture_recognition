@@ -3,6 +3,7 @@
 import os
 import re
 import time
+from collections import deque
 
 
 class CpuMonitor(object):
@@ -22,13 +23,13 @@ class CpuMonitor(object):
             return None, None
 
     def start(self):
-        self.t0 = time.time()
+        self.t0 = time.monotonic()      # 板子沒有 RTC，NTP 校時會讓 time.time() 跳動
         self.tot0, self.idle0 = self._read_stat()
         tm = os.times()
         self.proc0 = tm[0] + tm[1]
 
     def stop(self):
-        wall = time.time() - self.t0
+        wall = time.monotonic() - self.t0
         tot1, idle1 = self._read_stat()
         tm = os.times()
         proc = tm[0] + tm[1] - self.proc0
@@ -43,29 +44,38 @@ class CpuMonitor(object):
 
 
 class StageStats(object):
-    def __init__(self):
-        self.data = {}
+    """分段計時統計。平均值涵蓋全部樣本；p50/p95 只取最近 window 筆，
+    讓長時間執行時記憶體用量與 mean() 的時間都固定。"""
+
+    def __init__(self, window=20000):
+        self.window = window
+        self.reset()
 
     def add(self, **kw):
         for k, v in kw.items():
             if v is None:
                 continue
-            self.data.setdefault(k, []).append(float(v))
+            v = float(v)
+            if k not in self.data:
+                self.data[k] = deque(maxlen=self.window)
+                self.total[k], self.count[k] = 0.0, 0
+            self.data[k].append(v)
+            self.total[k] += v
+            self.count[k] += 1
 
     def mean(self, k):
-        v = self.data.get(k)
-        return sum(v) / len(v) if v else None
+        return self.total[k] / self.count[k] if k in self.count else None
 
     def summary(self):
         out = {}
         for k, v in self.data.items():
             s = sorted(v)
-            out[k] = {'mean': sum(v) / len(v), 'p50': s[len(s) // 2],
-                      'p95': s[min(len(s) - 1, int(len(s) * 0.95))], 'n': len(v)}
+            out[k] = {'mean': self.mean(k), 'p50': s[len(s) // 2],
+                      'p95': s[min(len(s) - 1, int(len(s) * 0.95))], 'n': self.count[k]}
         return out
 
     def reset(self):
-        self.data = {}
+        self.data, self.total, self.count = {}, {}, {}
 
 
 # ---------------------------------------------------------------- Vivado 報告

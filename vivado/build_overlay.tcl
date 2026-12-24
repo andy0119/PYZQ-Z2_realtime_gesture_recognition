@@ -14,7 +14,7 @@
 #   skin_seg out_stream ──> AXI DMA S_AXIS_S2MM
 #   FCLK_CLK0 = 100 MHz，全部 PL 同一時脈；reset 由 proc_sys_reset 產生
 #
-# 產出（複製到 overlay/）：
+# 產出（複製到 pynq/overlay/）：
 #   gesture.bit、gesture.hwh、reports/*.rpt
 # ============================================================================
 
@@ -25,7 +25,7 @@ set proj_dir   "$root_dir/build/vivado"
 set bd_name    gesture
 set part       xc7z020clg400-1
 set ip_repo    "$root_dir/build/hls/skin_seg_prj/solution1/impl/ip"
-set out_dir    "$root_dir/overlay"
+set out_dir    "$root_dir/pynq/overlay"   ;# fpga_pre.py 優先載入這裡的 bitstream
 set jobs       4
 
 # ---------------------------------------------------------------- 檢查環境
@@ -49,7 +49,7 @@ create_project $proj_name $proj_dir -part $part -force
 
 set board_part [lindex [lsort [get_board_parts -quiet *pynq-z2*]] end]
 if {$board_part eq ""} {
-    error "找不到 PYNQ-Z2 board files。\n請把 TUL 提供的 pynq-z2 board file 資料夾放到\n  <Xilinx>/Vivado/2020.2/data/boards/board_files/pynq-z2/\n詳見 README。"
+    error "找不到 PYNQ-Z2 board files。\n請把 TUL 提供的 pynq-z2 board file 資料夾放到\n  <Xilinx>/Vivado/2020.2/data/boards/board_files/pynq-z2/"
 }
 puts "Board part: $board_part"
 set_property board_part $board_part [current_project]
@@ -217,6 +217,6 @@ puts " Overlay ready:"
 puts "   $out_dir/$bd_name.bit"
 puts "   $out_dir/$bd_name.hwh"
 puts "   $out_dir/reports/"
-puts " 把整個 overlay/ 與 pynq/ 資料夾複製到 PYNQ-Z2 同一目錄。"
+puts " 把整個 pynq/ 資料夾（含 overlay/）複製到 PYNQ-Z2。"
 puts "========================================================"
 exit 0

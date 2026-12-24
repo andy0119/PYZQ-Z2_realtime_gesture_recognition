@@ -41,11 +41,11 @@ def run_offline(pipe, frames, repeat):
 def run_live(pipe, cam, nframes):
     stats = StageStats()
     for _ in range(10):
-        pipe.step(cam.read())   # 暖機
+        pipe.step(cam.read_or_raise())   # 暖機
     cpu = CpuMonitor()
     for _ in range(nframes):
         t0 = time.perf_counter()
-        f = cam.read()
+        f = cam.read_or_raise()
         t1 = time.perf_counter()
         r = pipe.step(f)
         stats.add(cap_ms=(t1 - t0) * 1e3, pre_ms=r.get('pre_ms'), dma_ms=r.get('dma_ms'),
@@ -69,53 +69,58 @@ def main():
     a = ap.parse_args()
 
     rows = []
-    pipe = None
-    for size in a.sizes:
-        w, h = [int(x) for x in size.lower().split('x')]
-        if pipe is None:
-            pipe = GesturePipeline('fpga', w, h, bitfile=a.bit)
-        else:
-            pipe.fpga.resize(w, h)
-            pipe.width, pipe.height = w, h
+    pipe = cam = None
+    try:
+        for size in a.sizes:
+            w, h = [int(x) for x in size.lower().split('x')]
+            if pipe is None:
+                pipe = GesturePipeline('fpga', w, h, bitfile=a.bit)
+            else:
+                pipe.fpga.resize(w, h)
+                pipe.width, pipe.height = w, h
 
-        cam = None
-        if a.synthetic:
-            frames = [synthetic_hand(w, h, i % 6, seed=i) for i in range(a.frames)]
-            src = 'synthetic'
-        else:
-            cam = Camera(0, w, h)
-            print('錄製 %d 張 %dx%d 影像（請把手放在鏡頭前並變換手勢）…' % (a.frames, w, h))
-            frames = [cam.read() for _ in range(a.frames)]
-            src = 'camera'
+            if a.synthetic:
+                frames = [synthetic_hand(w, h, i % 6, seed=i) for i in range(a.frames)]
+                src = 'synthetic'
+            else:
+                cam = Camera(0, w, h)
+                print('錄製 %d 張 %dx%d 影像（請把手放在鏡頭前並變換手勢）…' % (a.frames, w, h))
+                frames = [cam.read_or_raise() for _ in range(a.frames)]
+                src = 'camera'
 
-        for mode in ('arm', 'fpga'):
-            pipe.set_mode(mode)
-            pipe.step(frames[0])       # 暖機
-            st, c, n = run_offline(pipe, frames, a.repeat)
-            fps = n / c['wall_s']
-            row = {'size': size, 'source': src, 'test': 'offline', 'mode': mode, 'frames': n,
-                   'fps': fps, 'pre_ms': st.mean('pre_ms'), 'dma_ms': st.mean('dma_ms'),
-                   'copy_ms': st.mean('copy_ms'), 'post_ms': st.mean('post_ms'),
-                   'proc_ms': st.mean('proc_ms'), 'cap_ms': None, 'total_ms': st.mean('proc_ms'),
-                   'sys_cpu': c['system_cpu_pct'], 'proc_cpu': c['process_cpu_pct']}
-            rows.append(row)
-            print('[%s %s offline] FPS=%.1f pre=%s dma=%s post=%s CPU(sys)=%s%%'
-                  % (size, mode, fps, fmt(row['pre_ms']), fmt(row['dma_ms']), fmt(row['post_ms']),
-                     fmt(row['sys_cpu'])))
-            if a.live and cam is not None:
+            for mode in ('arm', 'fpga'):
                 pipe.set_mode(mode)
-                st, c, n = run_live(pipe, cam, a.live_frames)
-                row = {'size': size, 'source': 'camera', 'test': 'live', 'mode': mode, 'frames': n,
-                       'fps': n / c['wall_s'], 'pre_ms': st.mean('pre_ms'), 'dma_ms': st.mean('dma_ms'),
-                       'copy_ms': None, 'post_ms': st.mean('post_ms'), 'proc_ms': None,
-                       'cap_ms': st.mean('cap_ms'), 'total_ms': st.mean('total_ms'),
+                pipe.step(frames[0])       # 暖機
+                st, c, n = run_offline(pipe, frames, a.repeat)
+                fps = n / c['wall_s']
+                row = {'size': size, 'source': src, 'test': 'offline', 'mode': mode, 'frames': n,
+                       'fps': fps, 'pre_ms': st.mean('pre_ms'), 'dma_ms': st.mean('dma_ms'),
+                       'copy_ms': st.mean('copy_ms'), 'post_ms': st.mean('post_ms'),
+                       'proc_ms': st.mean('proc_ms'), 'cap_ms': None, 'total_ms': st.mean('proc_ms'),
                        'sys_cpu': c['system_cpu_pct'], 'proc_cpu': c['process_cpu_pct']}
                 rows.append(row)
-                print('[%s %s live   ] FPS=%.1f cap=%s total=%s CPU(sys)=%s%%'
-                      % (size, mode, row['fps'], fmt(row['cap_ms']), fmt(row['total_ms']), fmt(row['sys_cpu'])))
+                print('[%s %s offline] FPS=%.1f pre=%s dma=%s post=%s CPU(sys)=%s%%'
+                      % (size, mode, fps, fmt(row['pre_ms']), fmt(row['dma_ms']), fmt(row['post_ms']),
+                         fmt(row['sys_cpu'])))
+                if a.live and cam is not None:
+                    pipe.set_mode(mode)
+                    st, c, n = run_live(pipe, cam, a.live_frames)
+                    row = {'size': size, 'source': 'camera', 'test': 'live', 'mode': mode, 'frames': n,
+                           'fps': n / c['wall_s'], 'pre_ms': st.mean('pre_ms'), 'dma_ms': st.mean('dma_ms'),
+                           'copy_ms': None, 'post_ms': st.mean('post_ms'), 'proc_ms': None,
+                           'cap_ms': st.mean('cap_ms'), 'total_ms': st.mean('total_ms'),
+                           'sys_cpu': c['system_cpu_pct'], 'proc_cpu': c['process_cpu_pct']}
+                    rows.append(row)
+                    print('[%s %s live   ] FPS=%.1f cap=%s total=%s CPU(sys)=%s%%'
+                          % (size, mode, row['fps'], fmt(row['cap_ms']), fmt(row['total_ms']), fmt(row['sys_cpu'])))
+            if cam:
+                cam.release()
+                cam = None
+    finally:        # 中途失敗也要釋放攝影機與 DMA 緩衝區
         if cam:
             cam.release()
-    pipe.close()
+        if pipe:
+            pipe.close()
 
     keys = ['size', 'source', 'test', 'mode', 'frames', 'fps', 'cap_ms', 'pre_ms', 'dma_ms',
             'copy_ms', 'post_ms', 'total_ms', 'sys_cpu', 'proc_cpu']
@@ -135,7 +140,7 @@ def main():
     md += ['', '說明：前處理 ms 在 ARM+FPGA 模式 = 複製到 DMA 緩衝區 + DMA/PL 運算 + 取回；'
            'DMA ms 為啟動 DMA 到兩個通道都完成的時間（含 PL 運算）。', '',
            'FPGA 資源使用量（Vivado post-implementation）：', '```', format_utilization(util), '```']
-    with open('benchmark_results.md', 'w') as f:
+    with open('benchmark_results.md', 'w', encoding='utf-8') as f:
         f.write('\n'.join(md) + '\n')
     print('\n' + '\n'.join(md))
     print('\n已輸出 benchmark_results.csv / benchmark_results.md')

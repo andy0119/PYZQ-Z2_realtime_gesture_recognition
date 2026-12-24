@@ -27,6 +27,7 @@ class Camera(object):
             self.cap.read()
         ok, f = self.cap.read()
         if not ok:
+            self.cap.release()      # 不釋放的話 notebook 重跑時鏡頭仍被佔用
             raise IOError('攝影機讀取失敗')
         self.native = (f.shape[1], f.shape[0])
 
@@ -37,6 +38,15 @@ class Camera(object):
         if f.shape[1] != self.width or f.shape[0] != self.height:
             f = cv2.resize(f, (self.width, self.height), interpolation=cv2.INTER_AREA)
         return f
+
+    def read_or_raise(self, retries=30, delay=0.1):
+        """讀取一張影像；連續失敗 retries 次（例如鏡頭被拔掉）則丟出 IOError，避免無窮迴圈"""
+        for _ in range(retries):
+            f = self.read()
+            if f is not None:
+                return f
+            time.sleep(delay)
+        raise IOError('攝影機連續 %d 次讀取失敗，請檢查連線' % retries)
 
     def release(self):
         self.cap.release()
@@ -70,6 +80,10 @@ class GesturePipeline(object):
         self.led = LedGPIO(self.fpga.overlay) if (use_led and self.fpga) else DummyLed()
 
     def set_mode(self, mode):
+        if mode not in ('fpga', 'arm'):
+            raise ValueError("mode 必須是 'fpga' 或 'arm'")
+        if mode == 'fpga' and self.fpga is None:
+            raise ValueError('建立時未載入 overlay，無法切換到 fpga 模式')
         self.mode = mode
         self.voter = Voter(5, 4)
 
@@ -93,7 +107,7 @@ class GesturePipeline(object):
         fingers, info = count_fingers(mask)
         t2 = time.perf_counter()
         stable = self.voter.update(fingers)
-        pat = led_pattern(stable, self.led_style, time.time())
+        pat = led_pattern(stable, self.led_style, time.monotonic())
         if pat is not None and pat != self.led_value:   # UNKNOWN 維持前一狀態
             self.led.write(pat)
             self.led_value = pat

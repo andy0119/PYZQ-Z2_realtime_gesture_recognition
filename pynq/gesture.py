@@ -36,13 +36,17 @@ def count_fingers(mask, min_area_ratio=0.02, max_defect_angle=90.0,
     if area < min_area_ratio * h * w:
         return None, info
 
-    hand = np.zeros((h, w), np.uint8)
-    cv2.drawContours(hand, [cnt], -1, 255, -1)
+    # 只在手部外接矩形（外擴 1 px 當背景）內做距離轉換，運算量小很多（與整張影像相比僅有浮點誤差等級的差異）
+    bx, by, bw, bh = cv2.boundingRect(cnt)
+    x0, y0 = max(bx - 1, 0), max(by - 1, 0)
+    x1, y1 = min(bx + bw + 1, w), min(by + bh + 1, h)
+    hand = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.drawContours(hand, [cnt], -1, 255, -1, offset=(-x0, -y0))
     dist = cv2.distanceTransform(hand, cv2.DIST_L2, 5)
     _, r, _, center = cv2.minMaxLoc(dist)
-    if r < 3:
+    if r < 3 or r > max(h, w):      # 整張都是膚色時沒有背景，距離為 FLT_MAX
         return None, info
-    cx, cy = center
+    cx, cy = center[0] + x0, center[1] + y0
 
     peri = cv2.arcLength(cnt, True)
     approx = cv2.approxPolyDP(cnt, 0.004 * peri, True)
@@ -59,22 +63,22 @@ def count_fingers(mask, min_area_ratio=0.02, max_defect_angle=90.0,
                 except cv2.error:
                     defects = None
         if defects is not None:
-            for s, e, f, d in np.asarray(defects).reshape(-1, 4):
-                start = approx[s][0]
-                end = approx[e][0]
-                far = approx[f][0]
-                depth = d / 256.0
-                a = np.hypot(*(end - start))
-                b = np.hypot(*(far - start))
-                c = np.hypot(*(far - end))
+            pts = approx.reshape(-1, 2).tolist()    # Python int：少量點時比 NumPy 純量運算快
+            for s, e, f, d in np.asarray(defects).reshape(-1, 4).tolist():
+                start, end, far = pts[s], pts[e], pts[f]
+                if d / 256.0 <= depth_ratio * r or far[1] >= cy + 0.5 * r:
+                    continue                        # 先用便宜的條件篩掉，再算角度
+                a = math.hypot(end[0] - start[0], end[1] - start[1])
+                b = math.hypot(far[0] - start[0], far[1] - start[1])
+                c = math.hypot(far[0] - end[0], far[1] - end[1])
                 if b * c == 0:
                     continue
                 cosang = max(-1.0, min(1.0, (b * b + c * c - a * a) / (2 * b * c)))
-                angle = math.degrees(math.acos(cosang))
-                if angle < max_defect_angle and depth > depth_ratio * r and far[1] < cy + 0.5 * r:
+                if math.degrees(math.acos(cosang)) < max_defect_angle:
                     gaps.append((tuple(start), tuple(end), tuple(far)))
 
-    hull_pts = cv2.convexHull(cnt).reshape(-1, 2)
+    hull = cv2.convexHull(cnt)
+    hull_pts = hull.reshape(-1, 2)
     upper = hull_pts[hull_pts[:, 1] < cy]
     reach = 0.0
     if len(upper):
@@ -85,8 +89,8 @@ def count_fingers(mask, min_area_ratio=0.02, max_defect_angle=90.0,
     else:
         fingers = 1 if reach > one_finger_ratio else 0
 
-    hull_area = cv2.contourArea(cv2.convexHull(cnt))
-    info = {'contour': cnt, 'center': (int(cx), int(cy)), 'radius': float(r),
+    hull_area = cv2.contourArea(hull)
+    info = {'contour': cnt, 'hull': hull, 'center': (int(cx), int(cy)), 'radius': float(r),
             'gaps': gaps, 'reach': reach, 'area': area,
             'solidity': area / hull_area if hull_area > 0 else 0.0}
     return fingers, info
@@ -127,7 +131,7 @@ def draw_result(frame, mask, fingers, stable, info, fps=None, mode=''):
     vis = frame.copy()
     if info.get('contour') is not None:
         cv2.drawContours(vis, [info['contour']], -1, (0, 255, 0), 2)
-        cv2.drawContours(vis, [cv2.convexHull(info['contour'])], -1, (255, 0, 0), 1)
+        cv2.drawContours(vis, [info['hull']], -1, (255, 0, 0), 1)
         cv2.circle(vis, info['center'], int(info['radius']), (0, 255, 255), 1)
         for s, e, f in info.get('gaps', []):
             cv2.circle(vis, f, 4, (0, 0, 255), -1)

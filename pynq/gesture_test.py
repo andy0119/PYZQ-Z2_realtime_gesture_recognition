@@ -29,13 +29,11 @@ def run_test(pipe, cam, show, per_gesture=10, prep_s=2.2, judge_s=1.0,
     """show(img)：顯示一張 BGR 影像。回傳 trials（list of dict）"""
     # 1. 等待使用者準備好：張開手掌（5）維持 1.5 秒
     pipe.voter = Voter(5, 4)
-    t0, hold, n = time.time(), None, 0
+    t0, hold, n = time.monotonic(), None, 0
     while True:
-        frame = cam.read()
-        if frame is None:
-            continue
+        frame = cam.read_or_raise()
         r = pipe.step(frame)
-        now = time.time()
+        now = time.monotonic()
         if r['fingers'] == 5 and r['stable'] == 5:
             hold = hold or now
         else:
@@ -61,12 +59,10 @@ def run_test(pipe, cam, show, per_gesture=10, prep_s=2.2, judge_s=1.0,
         wr = csv.writer(f)
         wr.writerow(['trial', 'target', 'result', 'correct', 'frames', 'raw_correct', 'led'])
         for i, target in enumerate(order):
-            t_prompt, judging, raws, n = time.time(), False, [], 0
+            t_prompt, judging, raws, n = time.monotonic(), False, [], 0
             while True:
-                frame = cam.read()
-                if frame is None:
-                    continue
-                now = time.time() - t_prompt
+                frame = cam.read_or_raise()
+                now = time.monotonic() - t_prompt
                 if not judging and now >= prep_s:
                     judging = True
                     pipe.voter = Voter(5, 4)        # 重新投票，不沿用前一題結果

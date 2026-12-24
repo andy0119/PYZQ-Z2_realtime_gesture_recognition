@@ -35,14 +35,17 @@ def main():
     ap.add_argument('--bit', default=DEFAULT_BIT)
     ap.add_argument('--camera', action='store_true')
     a = ap.parse_args()
+    fpga = SkinSegFPGA(a.bit, 320, 240)
+    try:
+        return run(fpga, a.camera)
+    finally:
+        fpga.close()
 
+
+def run(fpga, use_camera):
     fails = 0
-    fpga = None
     for (w, h) in ((320, 240), (640, 480), (160, 120)):
-        if fpga is None:
-            fpga = SkinSegFPGA(a.bit, w, h)
-        else:
-            fpga.resize(w, h)
+        fpga.resize(w, h)
         print('readback:', fpga.readback_params())
         for f in (0, 2, 5):
             for morph in (1, 0):
@@ -68,16 +71,15 @@ def main():
     print('[%s] 200 次連續傳輸，錯誤 %d 次，平均 %.2f ms/張' % ('PASS' if bad == 0 else 'FAIL', bad, dt))
     fails += 1 if bad else 0
 
-    if a.camera:
+    if use_camera:
         from pipeline import Camera
         cam = Camera(0, 320, 240)
         for i in range(10):
-            fails += 0 if compare(fpga, cam.read(), DEFAULT_PARAMS, 'camera frame %d' % i) else 1
+            fails += 0 if compare(fpga, cam.read_or_raise(), DEFAULT_PARAMS, 'camera frame %d' % i) else 1
         cam.release()
 
     print('\n%s' % ('ALL PASSED' if fails == 0 else '%d FAILED' % fails))
     print('DMA status:', fpga.dma_status())
-    fpga.close()
     return 1 if fails else 0
 
 

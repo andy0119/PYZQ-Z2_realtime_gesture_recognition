@@ -86,4 +86,4 @@ if devs:
     except Exception as e:
         item('攝影機讀取', False, repr(e))
 
-print('\n結果：%s' % ('全部通過，可以執行 verify_fpga.py' if ok else '有項目未通過，請先處理（見 README 疑難排解）'))
+print('\n結果：%s' % ('全部通過，可以執行 verify_fpga.py' if ok else '有項目未通過，請先處理上方標示 NG 的項目'))

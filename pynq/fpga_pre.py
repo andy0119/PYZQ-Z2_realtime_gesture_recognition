@@ -82,11 +82,6 @@ def _allocate(shape, dtype):
         return allocate(shape=shape, dtype=dtype)
 
 
-def _flush(buf):
-    if hasattr(buf, 'flush'):
-        buf.flush()
-
-
 def _invalidate(buf):
     if hasattr(buf, 'invalidate'):
         buf.invalidate()
@@ -103,22 +98,32 @@ class DMATimeout(RuntimeError):
     pass
 
 
+class DMAError(RuntimeError):
+    pass
+
+
+def _check_size(width, height):
+    if width <= 0 or height <= 0 or width > MAX_W or height > MAX_H or (width * height) % 4:
+        raise ValueError('影像尺寸需 <= %dx%d 且像素數為 4 的倍數' % (MAX_W, MAX_H))
+
+
 # --------------------------------------------------------------------------- FPGA
 class SkinSegFPGA(object):
     def __init__(self, bitfile=DEFAULT_BIT, width=320, height=240, params=None,
                  download=True, timeout=1.0, verbose=True):
         from pynq import Overlay
-        if width > MAX_W or height > MAX_H or (width * height) % 4:
-            raise ValueError('影像尺寸需 <= %dx%d 且像素數為 4 的倍數' % (MAX_W, MAX_H))
+        _check_size(width, height)
+        self.in_buf = self.out_buf = None
+        self._busy = False          # True = DMA 可能仍在存取緩衝區
         if not os.path.exists(bitfile):
             raise IOError('找不到 %s' % bitfile)
         hwh = os.path.splitext(bitfile)[0] + '.hwh'
         if not os.path.exists(hwh):
             raise IOError('找不到 %s（.bit 與 .hwh 必須同名同目錄）' % hwh)
 
-        t0 = time.time()
+        t0 = time.perf_counter()
         self.overlay = Overlay(bitfile, download=download)
-        self.load_time = time.time() - t0
+        self.load_time = time.perf_counter() - t0
         self.verbose = verbose
         self.timeout = timeout
 
@@ -186,9 +191,16 @@ class SkinSegFPGA(object):
         return {'MM2S_DMASR': dec(mm.read(0x04)), 'S2MM_DMASR': dec(mm.read(0x34)),
                 'HLS_CTRL': '0x%X' % self.hls.read(self.regs['CTRL'])}
 
-    def _wait(self, ch, name):
+    def _wait(self, sr_offset, name):
+        """等待通道完成；每輪只讀一次 DMASR，同時檢查 idle 與錯誤旗標"""
+        read = self.dma.mmio.read
         deadline = time.perf_counter() + self.timeout
-        while not ch.idle:
+        while True:
+            sr = read(sr_offset)
+            if sr & 0x70:           # DMAIntErr / DMASlvErr / DMADecErr：通道已停，不必等到逾時
+                raise DMAError('DMA %s 錯誤，狀態：%s' % (name, self.dma_status()))
+            if sr & 0x02:
+                return
             if time.perf_counter() > deadline:
                 raise DMATimeout('DMA %s timeout，狀態：%s' % (name, self.dma_status()))
 
@@ -200,24 +212,40 @@ class SkinSegFPGA(object):
         self.dma.sendchannel.start()
         self.dma.recvchannel.start()
 
+    def _quiesce(self):
+        """釋放緩衝區前確保 DMA 已停止，否則 S2MM 會寫進已歸還給系統的記憶體。
+        （處理途中按 Ctrl+C、DMA 逾時或錯誤都會走到這裡）"""
+        if not self._busy:
+            return
+        try:
+            self._wait(0x04, 'MM2S')
+            self._wait(0x34, 'S2MM')
+        except (DMATimeout, DMAError):
+            self.reset_dma()
+        self._busy = False
+
     # ---- 單張影像處理
     def process(self, frame):
         """frame: (H,W,3) uint8 BGR；回傳 (H,W) uint8 遮罩（0/255）"""
+        if self.in_buf is None:     # freebuffer 後再存取會直接 segfault
+            raise RuntimeError('SkinSegFPGA 已 close()，請重新建立')
         t0 = time.perf_counter()
         if frame.shape != self.in_buf.shape:
             frame = cv2.resize(frame, (self.width, self.height))
-        np.copyto(self.in_buf, frame)
-        _flush(self.in_buf)
+        np.copyto(self.in_buf, frame)   # flush 由 sendchannel.transfer() 執行，不需重複
         t1 = time.perf_counter()
 
         ctrl = self.hls.read(self.regs['CTRL'])
         if not (ctrl & 0x4):   # ap_idle
-            raise RuntimeError('HLS IP 不在 idle 狀態（CTRL=0x%X），可能上一張影像卡住' % ctrl)
+            raise RuntimeError('HLS IP 不在 idle 狀態（CTRL=0x%X），上一張影像未完成，'
+                               '請重新載入 overlay' % ctrl)
+        self._busy = True
         self.hls.write(self.regs['CTRL'], 0x1)            # ap_start
         self.dma.recvchannel.transfer(self.out_buf)
         self.dma.sendchannel.transfer(self.in_buf)
-        self._wait(self.dma.sendchannel, 'MM2S')
-        self._wait(self.dma.recvchannel, 'S2MM')
+        self._wait(0x04, 'MM2S')
+        self._wait(0x34, 'S2MM')
+        self._busy = False
         t2 = time.perf_counter()
 
         _invalidate(self.out_buf)
@@ -229,8 +257,7 @@ class SkinSegFPGA(object):
 
     def resize(self, width, height):
         """改變處理尺寸（重新配置 DMA 緩衝區，不重新下載 bitstream）"""
-        if width > MAX_W or height > MAX_H or (width * height) % 4:
-            raise ValueError('影像尺寸需 <= %dx%d 且像素數為 4 的倍數' % (MAX_W, MAX_H))
+        _check_size(width, height)
         self.close()
         self.width, self.height = width, height
         self.in_buf = _allocate((height, width, 3), np.uint8)
@@ -238,11 +265,12 @@ class SkinSegFPGA(object):
         self._write_params()
 
     def close(self):
-        for b in (self.in_buf, self.out_buf):
-            try:
+        """停止 DMA 並釋放緩衝區；可重複呼叫"""
+        self._quiesce()
+        bufs, self.in_buf, self.out_buf = (self.in_buf, self.out_buf), None, None
+        for b in bufs:
+            if b is not None:
                 b.freebuffer()
-            except Exception:
-                pass
 
 
 # --------------------------------------------------------------------------- LED

@@ -38,7 +38,10 @@ def parse_args():
     ap.add_argument('--log', default='', help='逐幀紀錄 CSV 檔名')
     ap.add_argument('--save-dir', default='', help='存辨識畫面 JPG 的資料夾')
     ap.add_argument('--save-every', type=int, default=30)
-    return ap.parse_args()
+    a = ap.parse_args()
+    if a.save_every < 1:
+        ap.error('--save-every 必須 >= 1')
+    return a
 
 
 def main():
@@ -46,25 +49,24 @@ def main():
     params = {'y_min': a.y[0], 'y_max': a.y[1], 'cr_min': a.cr[0], 'cr_max': a.cr[1],
               'cb_min': a.cb[0], 'cb_max': a.cb[1], 'morph_en': 0 if a.no_morph else 1}
     pipe = GesturePipeline(a.mode, a.width, a.height, params, a.bit, a.led_style)
-    cam = Camera(a.camera, a.width, a.height)
-    print('Camera native size %dx%d, processing %dx%d, mode=%s'
-          % (cam.native[0], cam.native[1], a.width, a.height, a.mode))
-    if a.save_dir:
-        os.makedirs(a.save_dir, exist_ok=True)
-
-    logf = writer = None
-    if a.log:
-        logf = open(a.log, 'w', newline='')
-        writer = csv.writer(logf)
-        writer.writerow(['frame', 'time', 'mode', 'fingers', 'stable', 'led',
-                         'cap_ms', 'pre_ms', 'dma_ms', 'post_ms', 'total_ms'])
-
+    cam = logf = writer = cpu = None
     stats = StageStats()
-    cpu = CpuMonitor()
     n = 0
-    t_report = time.time()
-    n_report = 0
-    try:
+    try:        # 從這裡開始任何失敗（例如沒插攝影機）都會釋放 DMA 緩衝區
+        cam = Camera(a.camera, a.width, a.height)
+        print('Camera native size %dx%d, processing %dx%d, mode=%s'
+              % (cam.native[0], cam.native[1], a.width, a.height, a.mode))
+        if a.save_dir:
+            os.makedirs(a.save_dir, exist_ok=True)
+        if a.log:
+            logf = open(a.log, 'w', newline='')
+            writer = csv.writer(logf)
+            writer.writerow(['frame', 'time', 'mode', 'fingers', 'stable', 'led',
+                             'cap_ms', 'pre_ms', 'dma_ms', 'post_ms', 'total_ms'])
+
+        cpu = CpuMonitor()
+        t_report = time.monotonic()
+        n_report = 0
         while a.frames == 0 or n < a.frames:
             t0 = time.perf_counter()
             frame = cam.read()
@@ -88,7 +90,7 @@ def main():
                 cv2.imwrite(os.path.join(a.save_dir, '%s_%05d.jpg' % (a.mode, n)), vis)
             n += 1
             n_report += 1
-            now = time.time()
+            now = time.monotonic()
             if now - t_report >= 1.0:
                 fps = n_report / (now - t_report)
                 print('[%s] FPS=%5.1f  fingers=%s stable=%s LED=%s  pre=%.2fms post=%.2fms total=%.2fms'
@@ -98,8 +100,9 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        c = cpu.stop()
-        cam.release()
+        c = cpu.stop() if cpu else None
+        if cam:
+            cam.release()
         pipe.close()
         if logf:
             logf.close()
