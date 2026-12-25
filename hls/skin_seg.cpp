@@ -7,8 +7,9 @@
 //   morph3x3<1>  : 3x3 dilate （line buffer，II=1）  => erode+dilate = opening
 //   pack_out     : 4 個 1-bit 像素 -> 1 個 32-bit word（0x00/0xFF），最後一個 word TLAST=1
 //
-// YCrCb 轉換使用與 OpenCV cv::cvtColor(COLOR_BGR2YCrCb) 相同的 14-bit 定點係數，
-// 因此 ARM 版與 FPGA 版的結果應逐像素一致（verify_fpga.py 會檢查）。
+// YCrCb 轉換使用與 OpenCV cv::cvtColor(COLOR_BGR2YCrCb) 相同的 14-bit 定點係數。
+// verify_fpga.py 以相同的整數公式（golden_preprocess）逐像素驗證 PL 輸出；
+// 板上 OpenCV 3.4.3 的 Cr/Cb 捨入方式不同（最多差 1），與它比對會有少量像素差異。
 // 形態學邊界處理同 OpenCV 預設（影像外的像素不參與運算）。
 // ============================================================================
 #include "skin_seg.h"

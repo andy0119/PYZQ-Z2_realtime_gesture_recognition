@@ -191,18 +191,19 @@ class SkinSegFPGA(object):
         return {'MM2S_DMASR': dec(mm.read(0x04)), 'S2MM_DMASR': dec(mm.read(0x34)),
                 'HLS_CTRL': '0x%X' % self.hls.read(self.regs['CTRL'])}
 
-    def _wait(self, sr_offset, name):
-        """等待通道完成；每輪只讀一次 DMASR，同時檢查 idle 與錯誤旗標"""
+    def _wait(self):
+        """等待 MM2S 與 S2MM 都完成；任一通道出現錯誤旗標就立即回報。
+        兩個通道要一起看：S2MM 出錯會讓 IP 停住，MM2S 就永遠送不完，只看 MM2S 會等到逾時。"""
         read = self.dma.mmio.read
         deadline = time.perf_counter() + self.timeout
         while True:
-            sr = read(sr_offset)
-            if sr & 0x70:           # DMAIntErr / DMASlvErr / DMADecErr：通道已停，不必等到逾時
-                raise DMAError('DMA %s 錯誤，狀態：%s' % (name, self.dma_status()))
-            if sr & 0x02:
+            mm2s, s2mm = read(0x04), read(0x34)
+            if (mm2s | s2mm) & 0x70:        # DMAIntErr / DMASlvErr / DMADecErr
+                raise DMAError('DMA 錯誤，狀態：%s' % (self.dma_status(),))
+            if mm2s & s2mm & 0x02:          # 兩個通道都 idle
                 return
             if time.perf_counter() > deadline:
-                raise DMATimeout('DMA %s timeout，狀態：%s' % (name, self.dma_status()))
+                raise DMATimeout('DMA timeout，狀態：%s' % (self.dma_status(),))
 
     def reset_dma(self):
         """DMA 卡住後重新初始化（寫 DMACR.Reset）"""
@@ -218,8 +219,7 @@ class SkinSegFPGA(object):
         if not self._busy:
             return
         try:
-            self._wait(0x04, 'MM2S')
-            self._wait(0x34, 'S2MM')
+            self._wait()
         except (DMATimeout, DMAError):
             self.reset_dma()
         self._busy = False
@@ -243,8 +243,7 @@ class SkinSegFPGA(object):
         self.hls.write(self.regs['CTRL'], 0x1)            # ap_start
         self.dma.recvchannel.transfer(self.out_buf)
         self.dma.sendchannel.transfer(self.in_buf)
-        self._wait(0x04, 'MM2S')
-        self._wait(0x34, 'S2MM')
+        self._wait()
         self._busy = False
         t2 = time.perf_counter()
 

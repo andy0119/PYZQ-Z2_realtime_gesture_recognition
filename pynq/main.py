@@ -69,11 +69,7 @@ def main():
         n_report = 0
         while a.frames == 0 or n < a.frames:
             t0 = time.perf_counter()
-            frame = cam.read()
-            if frame is None:
-                print('攝影機讀取失敗，LED 維持原狀態，重試…')
-                time.sleep(0.1)
-                continue
+            frame = cam.read_or_raise()     # 短暫失敗會重試；連續失敗（鏡頭被拔掉）則結束
             t1 = time.perf_counter()
             res = pipe.step(frame)
             t2 = time.perf_counter()
@@ -99,6 +95,9 @@ def main():
                 t_report, n_report = now, 0
     except KeyboardInterrupt:
         pass
+    except IOError as e:        # 鏡頭打不開或中途斷線
+        print('錯誤：%s' % e)
+        return 1
     finally:
         c = cpu.stop() if cpu else None
         if cam:
