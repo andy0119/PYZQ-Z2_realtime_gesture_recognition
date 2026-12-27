@@ -21,7 +21,7 @@ def compare(fpga, frame, params, tag):
     hw = fpga.process(frame)
     ref = golden_preprocess(frame, params)
     diff = int(np.count_nonzero(hw != ref))
-    cv_diff = int(np.count_nonzero(hw != arm_preprocess(frame, params)))   # 僅供參考：OpenCV 版本的捨入差異
+    cv_diff = int(np.count_nonzero(hw != arm_preprocess(frame, params)))   # 僅供參考：板上 OpenCV 的捨入差異
     vals = set(np.unique(hw).tolist())
     good = diff == 0 and vals <= {0, 255}
     print('[%s] %-34s diff=%-4d skin=%-6d dma=%.2fms (OpenCV 差異 %d px, %.2f%%)'

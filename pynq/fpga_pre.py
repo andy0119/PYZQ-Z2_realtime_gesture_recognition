@@ -43,8 +43,8 @@ _KERNEL3 = np.ones((3, 3), np.uint8)
 def arm_preprocess(frame, params=None):
     """ARM Only 前處理：BGR->YCrCb->inRange->3x3 opening（與 PL 相同演算法）。
 
-    注意：板上 OpenCV 3.4.3 的 Cr/Cb 捨入方式與新版不同（最多差 1），
-    因此遮罩邊緣會有少量像素與 PL 不同；驗證 PL 請用 golden_preprocess。"""
+    注意：ARM 版 OpenCV 預設以 Carotene 加速 cvtColor，Cr/Cb 直接由 RGB 計算，捨入最多差 1，
+    因此會有少量像素與 PL 不同；驗證 PL 請用 golden_preprocess。"""
     p = dict(DEFAULT_PARAMS)
     if params:
         p.update(params)

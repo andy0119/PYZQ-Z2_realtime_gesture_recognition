@@ -9,7 +9,8 @@
 //
 // YCrCb 轉換使用與 OpenCV cv::cvtColor(COLOR_BGR2YCrCb) 相同的 14-bit 定點係數。
 // verify_fpga.py 以相同的整數公式（golden_preprocess）逐像素驗證 PL 輸出；
-// 板上 OpenCV 3.4.3 的 Cr/Cb 捨入方式不同（最多差 1），與它比對會有少量像素差異。
+// ARM 版 OpenCV 預設以 Carotene 加速 cvtColor，Cr/Cb 直接由 RGB 計算，捨入最多差 1，
+// 因此與板上 OpenCV 的遮罩比對會有少量像素差異。
 // 形態學邊界處理同 OpenCV 預設（影像外的像素不參與運算）。
 // ============================================================================
 #include "skin_seg.h"

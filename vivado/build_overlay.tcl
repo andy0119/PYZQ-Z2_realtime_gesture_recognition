@@ -14,7 +14,7 @@
 #   skin_seg out_stream ──> AXI DMA S_AXIS_S2MM
 #   FCLK_CLK0 = 100 MHz，全部 PL 同一時脈；reset 由 proc_sys_reset 產生
 #
-# 產出（複製到 pynq/overlay/）：
+# 產出（直接輸出到 pynq/overlay/）：
 #   gesture.bit、gesture.hwh、reports/*.rpt
 # ============================================================================
 

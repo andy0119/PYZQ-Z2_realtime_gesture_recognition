@@ -4,6 +4,11 @@ gesture_test.py -- 真人手勢 0~5 正確率測試（隨機出題，每題獨�
 
 流程：畫面提示數字 → 準備時間 → 判定時間（重新投票）→ 記錄判定結束時的穩定結果
 結果寫入 gesture_test/<時間>_<條件>/trials.csv，每題另存一張影像供事後核對。
+
+用法（在 notebook 執行完第 3 格、已有 pipe 與 cam 之後）：
+    from gesture_test import run_test
+    handle = display(None, display_id=True)
+    run_test(pipe, cam, lambda im: handle.update(Image(data=cv2.imencode('.jpg', im)[1].tobytes())))
 """
 import csv
 import os
