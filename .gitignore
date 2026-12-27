@@ -1,7 +1,6 @@
 build/
 __pycache__/
 *.pyc
-
 # 執行產生的結果（含攝影機畫面，不上傳）
 gesture_test/
 shots/
